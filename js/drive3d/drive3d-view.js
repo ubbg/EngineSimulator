@@ -10,14 +10,15 @@ import { CarModel } from './car-model.js?v=20261224y';
 import { DriveControls, applyDriveInput } from './controls.js?v=20261224y';
 import { Effects } from './effects.js?v=20261224y';
 import { RunTimer } from './run-timer.js?v=20261224y';
-import { Track } from './track.js?v=20261224y';
-import { TrackView } from './track-view.js?v=20261224y';
-import { LEGACY_VEHICLE_ID, VEHICLES, getVehicleById, vehicleForPreset } from './vehicle-catalog.js?v=20261224y';
+import { Track } from './track.js?v=20261224z';
+import { TrackView } from './track-view.js?v=20261224z';
+import { LEGACY_VEHICLE_ID, VEHICLES, getVehicleById, vehicleForPreset } from './vehicle-catalog.js?v=20261224z';
+import { DEFAULT_DRIVER_ID, DRIVERS, DriverModel, getDriverById } from './driver-model.js?v=20261224z';
 
 const GRIP = { asphalt: 1, curb: 0.92, grass: 0.55 };
 export const CAMERAS = ['chase', 'hood', 'cockpit', 'orbit'];
 export const HOODS = ['closed', 'open', 'clear'];
-export { VEHICLES };
+export { DRIVERS, VEHICLES };
 
 export class Drive3DView {
   // onTelemetry(werte) füllt das HUD, onStatus(text) meldet Laden und Hinweise, onAction(name) Tasten für die Oberfläche
@@ -28,6 +29,7 @@ export class Drive3DView {
     onVehicleChange = () => {},
     shortcutsEnabled = () => true,
     vehicleId = 'auto',
+    driverId = DEFAULT_DRIVER_ID,
     preset = null
   } = {}) {
     this.canvas = canvas;
@@ -76,6 +78,10 @@ export class Drive3DView {
     this.selectedVehicleId = vehicleId || 'auto';
     this.activeVehicleSpec = null;
     this.carLoadToken = 0;
+    this.driver = null;
+    this.driverId = driverId || DEFAULT_DRIVER_ID;
+    this.driverKey = '';
+    this.driverLoadToken = 0;
     this.lastPreset = preset;
     this.lastPresetId = preset ? preset.id : null;
     this.place = this.track.locate(0, 0);
@@ -157,6 +163,7 @@ export class Drive3DView {
     this._dropEngine();
     this.effects.clearFlames();
     if (this.car) {
+      this.car.removeDriver();
       this.scene.remove(this.car.object);
       this.car.dispose();
       this.car = null;
@@ -169,8 +176,58 @@ export class Drive3DView {
       this.effects.addFlame(this.car.body, tip);
     }
     this.engineKey = '';
+    this._syncDriver();
     this.onStatus('');
     this.onVehicleChange(this.activeVehicleSpec, this.car);
+  }
+
+  setDriver(id) {
+    this.driverId = id || DEFAULT_DRIVER_ID;
+    this._syncDriver();
+  }
+
+  _syncDriver() {
+    if (!this.car) return;
+    if (this.driverId === 'none') {
+      this.driverKey = 'none';
+      this._dropDriver();
+      return;
+    }
+    const spec = getDriverById(this.driverId);
+    const { pose } = this.car.getDriverSeat();
+    const key = `${spec.id}:${pose}`;
+    if (key === this.driverKey && this.driver) {
+      this.car.mountDriver(this.driver);
+      return;
+    }
+    this.driverKey = key;
+    this._loadDriver(spec, pose, key);
+  }
+
+  async _loadDriver(spec, pose, key) {
+    const token = ++this.driverLoadToken;
+    let gltf = null;
+    try {
+      gltf = await loadGlb(spec.files[pose]);
+    } catch (err) {
+      console.warn(`[Testfahrt] Fahrer ${spec.id} (${pose}) nicht ladbar:`, err);
+      return;
+    }
+    if (this.disposed || token !== this.driverLoadToken || this.driverKey !== key || !this.car) {
+      disposeObjectTree(gltf.scene);
+      return;
+    }
+    this._dropDriver();
+    this.driver = new DriverModel(gltf);
+    this.driver.setVisible(this.cameraMode !== 'cockpit');
+    this.car.mountDriver(this.driver);
+  }
+
+  _dropDriver() {
+    if (!this.driver) return;
+    if (this.car) this.car.removeDriver();
+    this.driver.dispose();
+    this.driver = null;
   }
 
   _syncVehicle(physics) {
@@ -320,6 +377,10 @@ export class Drive3DView {
         intercooler: Boolean(physics.hw && (physics.hw.hasTurbo || physics.hw.hasSuper)) && physics.parts.intercooler !== 'none'
       });
       this.car.animate(step);
+      if (this.driver) {
+        this.driver.setVisible(this.cameraMode !== 'cockpit');
+        this.driver.update(d.steerAngle);
+      }
       this._animateEngine(physics);
       this._emit(physics, d, input, simStep, surface);
     }
@@ -456,6 +517,7 @@ export class Drive3DView {
       physics.clutchPedal = 0;
       physics.ecu.launchControl.activeHold = false;
     }
+    this._dropDriver();
     this._dropEngine();
     if (this.car) {
       this.car.dispose();

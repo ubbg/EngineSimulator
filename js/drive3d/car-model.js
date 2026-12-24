@@ -390,12 +390,46 @@ export class CarModel {
     return new THREE.Box3(box.min.clone().multiplyScalar(scale).add(holder.position), box.max.clone().multiplyScalar(scale).add(holder.position));
   }
 
+  // Sitzposition & Skalierung für den 3D-Rennfahrer (Becken als Ursprung)
+  getDriverSeat() {
+    if (this.isV1 && this.meta && Array.isArray(this.meta.driverSeat)) {
+      return {
+        pos: new THREE.Vector3(...this.meta.driverSeat),
+        scale: this.meta.driverScale || 0.92,
+        pose: this.isBike ? 'bike' : 'car'
+      };
+    }
+    return {
+      pos: new THREE.Vector3(0.30, 0.46, 0.37),
+      scale: 0.90,
+      pose: 'car'
+    };
+  }
+
+  mountDriver(driverModel) {
+    this.removeDriver();
+    if (!driverModel) return;
+    const seat = this.getDriverSeat();
+    driverModel.object.position.copy(seat.pos);
+    driverModel.object.scale.setScalar(seat.scale);
+    this.body.add(driverModel.object);
+    this.driver = driverModel;
+  }
+
+  removeDriver() {
+    if (this.driver && this.driver.object.parent === this.body) {
+      this.body.remove(this.driver.object);
+    }
+    this.driver = null;
+  }
+
   removeEngine() {
     if (this.engine) this.body.remove(this.engine);
     this.engine = null;
   }
 
   dispose() {
+    this.removeDriver();
     this.removeEngine();
     disposeObjectTree(this.object);
   }

@@ -4,6 +4,7 @@ import { statSync } from 'node:fs';
 import { Box3, Vector3 } from '../js/vendor/three/three.module.min.js';
 import { EngineSim, ROOT, fileExists, loadGlb } from './helpers.mjs';
 import { CarModel } from '../js/drive3d/car-model.js';
+import { DRIVERS, DriverModel } from '../js/drive3d/driver-model.js';
 import { VEHICLES, getVehicleById, vehicleForPreset } from '../js/drive3d/vehicle-catalog.js';
 import { TRACK_PROPS } from '../js/drive3d/track-props.js';
 import { Track } from '../js/drive3d/track.js';
@@ -115,4 +116,43 @@ test('alle 16 Rennstrecken-Assets existieren, laden fehlerfrei und bleiben im Bu
   const size = box.getSize(new Vector3());
   assert.ok(size.x * 1.16 >= (track.halfWidth + track.curbWidth) * 2 + 2, `Startbrücke zu schmal: ${size.x}`);
   assert.ok(size.y * 1.16 >= 5.5, `Startbrücke zu niedrig: ${size.y}`);
+});
+
+test('alle 6 Rennfahrer-GLBs laden korrekt, blicken beim Lenken mit und passen unter PKW-Dächer', async () => {
+  assert.equal(DRIVERS.length, 3);
+  let totalBytes = 0;
+  let carDriverGltf = null;
+  for (const drv of DRIVERS) {
+    for (const poseKey of ['car', 'bike']) {
+      const rel = drv.files[poseKey].replace(/^\.\//, '');
+      assert.ok(fileExists(rel), `Fahrer-GLB fehlt: ${rel}`);
+      const sz = statSync(new URL(rel, ROOT)).size;
+      assert.ok(sz < 0.85 * 1024 * 1024, `${drv.id}_${poseKey} zu groß: ${(sz / 1e6).toFixed(2)} MB`);
+      totalBytes += sz;
+      const gltf = await loadGlb(rel);
+      if (drv.id === 'rennfahrer_01' && poseKey === 'car') carDriverGltf = gltf;
+      const model = new DriverModel(gltf);
+      assert.ok(model.head && model.headRest, `${drv.id}_${poseKey} Kopf fehlt`);
+      const q0 = model.head.quaternion.clone();
+      model.update(0.4);
+      assert.ok(model.head.quaternion.angleTo(q0) > 0.1, `${drv.id}_${poseKey} Kopf dreht nicht`);
+      model.setVisible(false);
+      assert.equal(model.object.visible, false);
+      model.dispose();
+    }
+  }
+  assert.ok(totalBytes < 4.0 * 1024 * 1024, `Fahrer gesamt ${(totalBytes / 1e6).toFixed(2)} MB`);
+
+  // Helm-Oberkante bleibt in geschlossenen PKWs unter dem Dach
+  for (const v of VEHICLES.filter((x) => !x.isBike)) {
+    const car = new CarModel(await loadGlb(v.file.replace(/^\.\//, '')));
+    car.object.updateMatrixWorld(true);
+    const carBox = new Box3().setFromObject(car.object);
+    const drv = new DriverModel(carDriverGltf);
+    car.mountDriver(drv);
+    car.object.updateMatrixWorld(true);
+    const drvBox = new Box3().setFromObject(drv.object);
+    assert.ok(drvBox.max.y <= carBox.max.y + 0.02, `${v.id}: Helm ${drvBox.max.y.toFixed(3)} > Dach ${carBox.max.y.toFixed(3)}`);
+    car.dispose();
+  }
 });

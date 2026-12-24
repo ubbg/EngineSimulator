@@ -185,11 +185,14 @@
     const drive3dCanvas = d3('drive3dCanvas');
     const d3CamBtns = d3('d3CamBtns');
     const selD3Vehicle = d3('selD3Vehicle');
+    const selD3Driver = d3('selD3Driver');
     const btnD3Hood = d3('btnD3Hood');
     const btnD3Auto = d3('btnD3Auto');
     const d3HoodLabels = { closed: 'Haube: zu', open: 'Haube: offen', clear: 'Haube: Glas' };
     let selectedDrive3DVehicle = localStorage.getItem('res_d3_vehicle') || 'auto';
+    let selectedDrive3DDriver = localStorage.getItem('res_d3_driver') || 'rennfahrer_01';
     let vehicleSelectPopulated = false;
+    let driverSelectPopulated = false;
 
     const renderDrive3DTelemetry = (tel) => {
       const time = (t) => (t === null ? '—' : `${t.toFixed(2)} s`);
@@ -246,6 +249,18 @@
       }
       selD3Vehicle.value = vehicles.some((v) => v.id === selectedDrive3DVehicle) ? selectedDrive3DVehicle : 'auto';
     };
+    const populateDriverSelect = (drivers) => {
+      if (driverSelectPopulated || !selD3Driver) return;
+      driverSelectPopulated = true;
+      for (const drv of drivers) {
+        const opt = document.createElement('option');
+        opt.value = drv.id;
+        opt.textContent = `🏎️ ${drv.name}`;
+        selD3Driver.appendChild(opt);
+      }
+      const valid = selectedDrive3DDriver === 'none' || drivers.some((drv) => drv.id === selectedDrive3DDriver);
+      selD3Driver.value = valid ? selectedDrive3DDriver : 'rennfahrer_01';
+    };
     const next = (list, value) => list[(list.indexOf(value) + 1) % list.length];
     const drive3DAction = (name) => {
       if (!drive3DView) return;
@@ -268,9 +283,10 @@
       if (drive3DView || loadingDrive3D) return;
       loadingDrive3D = true;
       try {
-        drive3DModule = await import('./drive3d/drive3d-view.js?v=20261224y');
+        drive3DModule = await import('./drive3d/drive3d-view.js?v=20261224z');
         if (activeView !== 'drive3d') return; // Tab inzwischen wieder verlassen
         populateVehicleSelect(drive3DModule.VEHICLES || []);
+        populateDriverSelect(drive3DModule.DRIVERS || []);
         drive3DView = new drive3DModule.Drive3DView(drive3dCanvas, {
           onTelemetry: renderDrive3DTelemetry,
           onStatus: setDrive3DStatus,
@@ -278,6 +294,7 @@
           onVehicleChange: syncDrive3DVehicleUI,
           shortcutsEnabled: () => shortcutsEnabled,
           vehicleId: selectedDrive3DVehicle,
+          driverId: selectedDrive3DDriver,
           preset: physics.preset
         });
         drive3DView.resetRun(physics); // jede Fahrt beginnt stehend an der Startlinie
@@ -306,6 +323,14 @@
         localStorage.setItem('res_d3_vehicle', selectedDrive3DVehicle);
         if (drive3DView) drive3DView.setVehicle(selectedDrive3DVehicle, physics.preset);
         selD3Vehicle.blur();
+      });
+    }
+    if (selD3Driver) {
+      selD3Driver.addEventListener('change', () => {
+        selectedDrive3DDriver = selD3Driver.value || 'rennfahrer_01';
+        localStorage.setItem('res_d3_driver', selectedDrive3DDriver);
+        if (drive3DView) drive3DView.setDriver(selectedDrive3DDriver);
+        selD3Driver.blur();
       });
     }
     btnD3Hood.addEventListener('click', () => drive3DAction('hood'));
